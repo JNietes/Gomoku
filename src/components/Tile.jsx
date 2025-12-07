@@ -42,95 +42,81 @@ function Tile({
   }
 
   async function printBoard() {
-    if (!pyodideReady) return;
-    await pyodide.runPythonAsync('current_board.print_board()');
+    if (!pyodideReady || !window.pyWorkerClient) return;
+    await window.pyWorkerClient.run('board.print_board()');
   }
 
   async function printMoves() {
-    if (!pyodideReady) return;
-    await pyodide.runPythonAsync('current_board.print_moves()');
+    if (!pyodideReady || !window.pyWorkerClient) return;
+    await window.pyWorkerClient.run('board.print_moves()');
   }
 
   async function detectWin() {
-    if (!pyodideReady) return;
-
-    await pyodide.globals.set('color_int', parseInt());
-
-    const someoneWon = await pyodide.runPythonAsync('current_board.detect_winner()')
+    if (!pyodideReady || !window.pyWorkerClient) return false;
+    const someoneWon = await window.pyWorkerClient.run('board.detect_winner()');
     return !!someoneWon;
   }
 
   async function placeStone(colorInt) {
-    if (!pyodideReady) return;
-    
-    await pyodide.globals.set('color_int', parseInt(colorInt));
-    await pyodide.globals.set('row', parseInt(row));
-    await pyodide.globals.set('col', parseInt(col));
-
-    const newMatrix = await pyodide.runPythonAsync('current_board.place_stone(color_int, row, col)');
-
-    setMatrix(newMatrix); // Updating matrix in react useState
+    if (!pyodideReady || !window.pyWorkerClient) return;
+    const newMatrix = await window.pyWorkerClient.placeStone(parseInt(colorInt), parseInt(row), parseInt(col));
+    if (newMatrix) setMatrix(newMatrix);
   }
 
   async function randomlyPlaceStone(colorInt) {
-
-    await pyodide.globals.set('color_int', parseInt(colorInt));
-
-    const newMatrix = await pyodide.runPythonAsync('current_board.place_stone_randomly(color_int)');
-
-    setMatrix(newMatrix); // Updating matrix in react useState
+    if (!pyodideReady || !window.pyWorkerClient) return;
+    const newMatrix = await window.pyWorkerClient.placeStoneRandom(parseInt(colorInt));
+    if (newMatrix) setMatrix(newMatrix);
   }
 
   async function placeSuccMove(colorInt) {
-
-    await pyodide.globals.set('color_int', parseInt(colorInt));
-
-    const newMatrix = await pyodide.runPythonAsync('current_board.place_best_move(color_int)');
-
-    setMatrix(newMatrix); // Updating matrix in react useState
+    if (!pyodideReady || !window.pyWorkerClient) return;
+    const code = `board.place_best_move(${parseInt(colorInt)}); board.get_board()`;
+    const newMatrix = await window.pyWorkerClient.run(code);
+    if (newMatrix) setMatrix(newMatrix);
   }
 
   async function handleClick() {
-    let colorInt = currentTurn;
-    if (gameRunning && pyodideReady) {
-      if (matrix[row][col] == 0) {
+    const client = window.pyWorkerClient;
+    if (!gameRunning || !pyodideReady || !client) return;
+    if (matrix[row][col] !== 0) return;
 
-        await placeStone(colorInt);
-        
-        const playerWon = await detectWin();
-        colorInt = -colorInt
-        if (playerWon) {
-          setGameRunning(false)
-          return; // To not place opponent tile after game is won
-        }
+    const playerColor = currentTurn;
 
-        if (generatingRandMoves) {
-          await randomlyPlaceStone(colorInt);
-
-          const opponentWon = await detectWin();
-          if (opponentWon) {
-            setCurrentTurn(-currentTurn);
-            setGameRunning(false)
-          }
-        }
-        else if (generatingSuccMoves) {
-          await placeSuccMove(colorInt)
-
-          const opponentWon = await detectWin();
-          if (opponentWon) {
-            setCurrentTurn(-currentTurn);
-            setGameRunning(false)
-          }
-        }
-        
-        else { // Swap turns when not generating moves
-          setCurrentTurn(-currentTurn);
-        }
-        
-        //await printBoard();
-        await printMoves();
-      }
+    // place player's stone
+    await placeStone(playerColor);
+    const playerWon = await detectWin();
+    if (playerWon) {
+      setGameRunning(false);
+      return;
     }
+
+    const opponentColor = -playerColor;
+
+    if (generatingRandMoves) {
+      await randomlyPlaceStone(opponentColor);
+      const opponentWon = await detectWin();
+      if (opponentWon) {
+        setCurrentTurn(opponentColor);
+        setGameRunning(false);
+        return;
+      }
+      setCurrentTurn(opponentColor);
+    } else if (generatingSuccMoves) {
+      await placeSuccMove(opponentColor);
+      const opponentWon = await detectWin();
+      if (opponentWon) {
+        setCurrentTurn(opponentColor);
+        setGameRunning(false);
+        return;
+      }
+      setCurrentTurn(opponentColor);
+    } else {
+      // swap turns
+      setCurrentTurn(opponentColor);
+    }
+
+    await printMoves();
   }
 
   return <button className={colorClass} onClick={handleClick}></button>;

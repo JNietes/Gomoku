@@ -1,6 +1,6 @@
 import {useState, useEffect} from "react";
 import {Board, TurnIndicator, ResetButton, ToggleRandMovesButton, ToggleBestMoveButton} from "./components";
-import { loadPyodide } from 'pyodide';
+import createPyodideWorkerClient from './pyodideWorkerClient';
 import "./App.css";
 
 function App() {
@@ -8,6 +8,7 @@ function App() {
   const [currentTurn, setCurrentTurn] = useState(0);
   const [size, setSize] = useState(15);
   const [pyodideReady, setPyodideReady] = useState(false);
+  const [initError, setInitError] = useState(null);
 
   const [generatingRandMoves, setGeneratingRandMoves] = useState(false);
   const [generatingSuccMoves, setGeneratingSuccMoves] = useState(false);
@@ -22,30 +23,39 @@ function App() {
 
   useEffect(() => {
     async function initializePyodide() {
-      const pyodide = await loadPyodide({
-        indexURL: "https://cdn.jsdelivr.net/pyodide/v0.28.2/full/"
-      })
-      
-      window.pyodide = pyodide;
-
-      const base = import.meta.env.BASE_URL || '/';
-      const scriptUrl = `${base}python/script.py`; // if you placed it at public/python/script.py
-      const resp = await fetch(scriptUrl);
-
-      if (!resp.ok) throw new Error(`Failed to fetch ${scriptUrl}: ${resp.status}`);
-        const pythonCode = await resp.text();
-      
-      pyodide.FS.writeFile('/home/pyodide/script.py', pythonCode); // Adding script.py to pyodide file system
-
-      await pyodide.loadPackage("numpy");
-      await pyodide.globals.set('matrix', matrix);
-      await pyodide.globals.set('size', size);
-      await pyodide.runPythonAsync('import script; current_board = script.GomokuBoard(size)');
-      
-      console.log("pyodide ready");
-      setPyodideReady(true);
-      setGameRunning(true);
-      setCurrentTurn(-1); // Enable tile CSS tile animations after loading pyodide
+      // Initialize Pyodide inside a worker to avoid blocking the UI thread.
+      try {
+        console.log('[App] Creating worker client...');
+        const client = createPyodideWorkerClient();
+        
+        console.log('[App] window.pyWorkerClient set for early error detection');
+        window.pyWorkerClient = client;  // Set early so we can access it if things fail
+        
+        console.log('[App] Calling init...');
+        const initResult = await Promise.race([
+          client.init(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Init timeout after 60s')), 60000))
+        ]);
+        console.log('[App] Init complete:', initResult);
+        
+        console.log('[App] Creating board with size:', size);
+        const boardResult = await client.createBoard(size);
+        console.log('[App] Board created:', boardResult);
+        
+        console.log('[App] Setting board state, matrix:', matrix.length, 'x', matrix[0].length);
+        await client.setBoard(matrix);
+        console.log('[App] Board set');
+        
+        setPyodideReady(true);
+        setGameRunning(true);
+        setCurrentTurn(-1); // Enable tile CSS tile animations after loading pyodide
+        console.log("✓ pyodide worker ready");
+      } catch (err) {
+        const errorMsg = err.message || String(err);
+        console.error('✗ Failed to initialize Pyodide worker:', errorMsg);
+        console.error('✗ Stack:', err.stack);
+        setInitError(errorMsg);
+      }
     }
     
     initializePyodide();
@@ -53,7 +63,8 @@ function App() {
 
   return (
     <>
-      <h1 className="title">Gomoku Board</h1>
+      <h1 className="title">Gomoku Board {pyodideReady ? '✓' : '⏳'}</h1>
+      {initError && <div style={{color: 'red', padding: '10px', margin: '10px', border: '1px solid red'}}>Error: {initError}</div>}
       <div className="boardContainer"> 
         <TurnIndicator 
           currentTurn={currentTurn} 

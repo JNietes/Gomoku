@@ -47,10 +47,17 @@ class GomokuBoard(object):
     return new_game
 
   def get_board(self):
+    # Always return as list for JSON serialization
+    if isinstance(self.current_board, np.ndarray):
+      return self.current_board.tolist()
     return self.current_board
   
   def set_board(self, board):
-    self.current_board = board
+    # Convert to numpy array if it's a list
+    if isinstance(board, list):
+      self.current_board = np.array(board)
+    else:
+      self.current_board = board
 
   def get_placed_stones(self):
     return self.placed_stones
@@ -106,8 +113,9 @@ class GomokuBoard(object):
   
   def place_best_move(self, color_int):
     best_move = self.get_best_move(color_int, 2)
+    new_board = self.place_stone(color_int, best_move[0][0], best_move[0][1])
     print(f"Board value for {color_int}: {self.get_board_value(color_int)}")
-    return self.place_stone(color_int, best_move[0][0], best_move[0][1])
+    return new_board
 
   def detect_winner(self):
     last_stone = self.placed_stones[-1]

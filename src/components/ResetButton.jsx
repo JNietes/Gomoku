@@ -9,8 +9,12 @@ function ResetButton({
   async function handleClick() {
     const newMatrix = Array(size).fill(0).map(() => Array(size).fill(0));
     setMatrix(newMatrix);
-    if (window.pyodide && pyodideReady) {
-      await pyodide.runPythonAsync('current_board.reset_board()')
+    if (window.pyWorkerClient && pyodideReady) {
+      try {
+        await window.pyWorkerClient.run('board.reset_board()');
+      } catch (err) {
+        console.error('Failed to reset board in worker', err);
+      }
     }
     setGameRunning(true);
     setCurrentTurn(-1);
